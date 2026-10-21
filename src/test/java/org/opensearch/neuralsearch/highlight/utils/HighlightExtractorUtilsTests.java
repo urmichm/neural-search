@@ -4,8 +4,12 @@
  */
 package org.opensearch.neuralsearch.highlight.utils;
 
+import org.apache.lucene.search.BoostQuery;
+import org.apache.lucene.search.MatchAllDocsQuery;
 import org.apache.lucene.search.Query;
 import org.opensearch.index.mapper.MappedFieldType;
+import org.opensearch.neuralsearch.highlight.single.extractor.QueryTextExtractorRegistry;
+import org.opensearch.neuralsearch.query.NeuralKNNQuery;
 import org.opensearch.search.fetch.FetchContext;
 import org.opensearch.search.fetch.FetchSubPhase;
 import org.opensearch.search.fetch.subphase.highlight.FieldHighlightContext;
@@ -94,5 +98,10 @@ public class HighlightExtractorUtilsTests extends OpenSearchTestCase {
         FieldHighlightContext fieldContext = createFieldContext("test_field", hitContext);
         assertEquals(java.util.List.of("alpha", "beta"), HighlightExtractorUtils.getFieldTexts(fieldContext));
         assertEquals("alpha\n\nbeta", HighlightExtractorUtils.getFieldText(fieldContext));
+    }
+
+    public void testExtractOriginalQueryFromBoostedNeuralQuery() {
+        Query query = new BoostQuery(new NeuralKNNQuery(new MatchAllDocsQuery(), "test query"), 1.75f);
+        assertEquals("test query", HighlightExtractorUtils.extractOriginalQuery(query, "test_field", new QueryTextExtractorRegistry()));
     }
 }
