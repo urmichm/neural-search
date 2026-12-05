@@ -5,6 +5,7 @@
 package org.opensearch.neuralsearch.highlight.single.extractor;
 
 import org.apache.lucene.search.BooleanQuery;
+import org.apache.lucene.search.BoostQuery;
 import org.apache.lucene.search.Query;
 import org.apache.lucene.search.TermQuery;
 import org.opensearch.index.search.OpenSearchToParentBlockJoinQuery;
@@ -38,6 +39,7 @@ public class QueryTextExtractorRegistry {
         register(NeuralKNNQuery.class, new NeuralQueryTextExtractor());
         register(TermQuery.class, new TermQueryTextExtractor());
         register(HybridQuery.class, new HybridQueryTextExtractor(this));
+        register(BoostQuery.class, (query, fieldName) -> extractQueryText(((BoostQuery) query).getQuery(), fieldName));
 
         // Handle nested query
         register(OpenSearchToParentBlockJoinQuery.class, new NestedQueryTextExtractor(this));

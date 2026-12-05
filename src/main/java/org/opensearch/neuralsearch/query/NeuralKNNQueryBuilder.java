@@ -327,7 +327,12 @@ public class NeuralKNNQueryBuilder extends AbstractQueryBuilder<NeuralKNNQueryBu
      * @throws IOException If an I/O error occurs
      */
     public NeuralKNNQueryBuilder(StreamInput in) throws IOException {
+        // The k-NN reader consumes the wrapper's boost and name before reading the k-NN payload.
+        // Keep them on the wrapper so writing this builder again preserves both values.
         this.knnQueryBuilder = new KNNQueryBuilder(in);
+        queryName(knnQueryBuilder.queryName());
+        boost(knnQueryBuilder.boost());
+        knnQueryBuilder.queryName(null).boost(DEFAULT_BOOST);
         if (MinClusterVersionUtil.isVersionOnOrAfterMinReqVersionForNeuralKNNQueryText(in.getVersion())) {
             this.originalQueryText = in.readOptionalString();
         } else {
@@ -339,12 +344,8 @@ public class NeuralKNNQueryBuilder extends AbstractQueryBuilder<NeuralKNNQueryBu
      * Renders this query as XContent, in the form of the inner {@code knn} query.
      *
      * <p>Core's {@code AbstractQueryBuilder#rewrite} copies a {@code neural} query's {@code _name} and {@code boost} onto
-     * this builder, not onto the inner {@code knn}, whose render prints only its own. When this builder carries either, the
-     * effective values are printed inside the {@code knn} field object: {@code boost} multiplied by the inner one, and this
-     * builder's {@code _name}, when set, in place of the inner one. A transport round trip puts them in the same place: the
-     * reading constructor hands this builder's boost and name to the inner {@code knn}. The inner {@code knn}'s own boost and
-     * name are not streamed, so the renders before and after a hop agree when the inner {@code knn} carries the defaults, as
-     * the {@code neural} rewrite builds it.
+     * this builder. Render the effective boost and name inside the {@code knn} field object. The boosts of the two builders
+     * multiply, and the wrapper's name takes precedence when set. Transport preserves the wrapper's metadata.
      *
      * @param builder The XContent builder to write to
      * @param params The parameters for rendering
