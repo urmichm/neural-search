@@ -326,6 +326,31 @@ public class NeuralKNNQueryBuilderTests extends OpenSearchTestCase {
         assertEquals("Hash codes should match", originalBuilder.hashCode(), deserializedBuilder.hashCode());
     }
 
+    public void testSerialization_whenNamedAndBoosted_thenPreservesQueryAcrossTwoRoundTrips() throws IOException {
+        NeuralKNNQueryBuilder queryBuilder = NeuralKNNQueryBuilder.builder()
+            .fieldName(FIELD_NAME)
+            .vector(VECTOR)
+            .minScore(0.83f)
+            .build()
+            .queryName("neural")
+            .boost(2.0f);
+        Map<String, Object> expectedKnnField = knnFieldOf(queryBuilder);
+
+        for (int roundTrip = 1; roundTrip <= 2; roundTrip++) {
+            try (BytesStreamOutput out = new BytesStreamOutput()) {
+                out.setVersion(Version.CURRENT);
+                queryBuilder.writeTo(out);
+                try (StreamInput in = out.bytes().streamInput()) {
+                    in.setVersion(Version.CURRENT);
+                    queryBuilder = new NeuralKNNQueryBuilder(in);
+                }
+            }
+
+            // Metadata may live on either builder, but the effective query must survive every transport cycle.
+            assertEquals("Query changed after transport round trip " + roundTrip, expectedKnnField, knnFieldOf(queryBuilder));
+        }
+    }
+
     public void testToXContent_whenNamedAndBoosted_thenPrintsThemInsideTheKnnField() throws IOException {
         NeuralKNNQueryBuilder queryBuilder = NeuralKNNQueryBuilder.builder().fieldName(FIELD_NAME).vector(VECTOR).k(K).build();
         // What core's AbstractQueryBuilder#rewrite does to the neural_knn a named, boosted neural query resolves to.
@@ -397,10 +422,11 @@ public class NeuralKNNQueryBuilderTests extends OpenSearchTestCase {
         in.setVersion(Version.CURRENT);
         NeuralKNNQueryBuilder copy = new NeuralKNNQueryBuilder(in);
 
-        // The hop hands this builder's name and boost to the inner knn.
-        assertNull(copy.queryName());
-        assertEquals(queryBuilder.queryName(), copy.getKnnQueryBuilder().queryName());
-        assertEquals(queryBuilder.boost(), copy.getKnnQueryBuilder().boost(), 0.0f);
+        // The wrapper owns the metadata; the inner knn must not apply it a second time.
+        assertEquals(queryBuilder.queryName(), copy.queryName());
+        assertEquals(queryBuilder.boost(), copy.boost(), 0.0f);
+        assertNull(copy.getKnnQueryBuilder().queryName());
+        assertEquals(NeuralKNNQueryBuilder.DEFAULT_BOOST, copy.getKnnQueryBuilder().boost(), 0.0f);
         assertEquals(queryBuilder.toString(), renderAsMap(copy), renderAsMap(queryBuilder));
     }
 

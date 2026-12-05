@@ -323,11 +323,23 @@ public class NeuralKNNQueryBuilder extends AbstractQueryBuilder<NeuralKNNQueryBu
      * Constructs a NeuralKNNQueryBuilder from a StreamInput.
      * Used for deserializing the query from a stream, such as during cluster communication.
      *
+     * <p>The inherited {@link AbstractQueryBuilder#writeTo(StreamOutput)} writes this wrapper's boost and query name before
+     * the KNN payload. The KNN stream constructor consumes that header, so its metadata must be moved back to this wrapper
+     * to preserve it on subsequent writes. The inner builder is reset to the defaults so that the boost is applied once.
+     *
+     * <p>Keep using the KNN stream constructor to preserve its handling of radial queries. Calling {@code super(in)} here
+     * would consume the header before the KNN reader and misalign the remaining stream.
+     *
      * @param in The StreamInput to read from
      * @throws IOException If an I/O error occurs
      */
     public NeuralKNNQueryBuilder(StreamInput in) throws IOException {
         this.knnQueryBuilder = new KNNQueryBuilder(in);
+        queryName(knnQueryBuilder.queryName());
+        boost(knnQueryBuilder.boost());
+        knnQueryBuilder.queryName(null);
+        knnQueryBuilder.boost(DEFAULT_BOOST);
+
         if (MinClusterVersionUtil.isVersionOnOrAfterMinReqVersionForNeuralKNNQueryText(in.getVersion())) {
             this.originalQueryText = in.readOptionalString();
         } else {
@@ -341,10 +353,9 @@ public class NeuralKNNQueryBuilder extends AbstractQueryBuilder<NeuralKNNQueryBu
      * <p>Core's {@code AbstractQueryBuilder#rewrite} copies a {@code neural} query's {@code _name} and {@code boost} onto
      * this builder, not onto the inner {@code knn}, whose render prints only its own. When this builder carries either, the
      * effective values are printed inside the {@code knn} field object: {@code boost} multiplied by the inner one, and this
-     * builder's {@code _name}, when set, in place of the inner one. A transport round trip puts them in the same place: the
-     * reading constructor hands this builder's boost and name to the inner {@code knn}. The inner {@code knn}'s own boost and
-     * name are not streamed, so the renders before and after a hop agree when the inner {@code knn} carries the defaults, as
-     * the {@code neural} rewrite builds it.
+     * builder's {@code _name}, when set, in place of the inner one. Transport preserves the metadata on this wrapper; the
+     * inner {@code knn}'s own boost and name are not streamed. The renders before and after a hop agree when the inner
+     * {@code knn} carries the defaults, as the {@code neural} rewrite builds it.
      *
      * @param builder The XContent builder to write to
      * @param params The parameters for rendering
