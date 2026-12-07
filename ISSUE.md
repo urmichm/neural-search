@@ -1,7 +1,7 @@
 # Issue #2019: `_name` and `boost` lost during query rewrites
 
-**Upstream:** [opensearch-project/neural-search#2019](https://github.com/opensearch-project/neural-search/issues/2019)  
-**Type:** Bug  
+**Upstream:** [opensearch-project/neural-search#2019](https://github.com/opensearch-project/neural-search/issues/2019)
+**Type:** Bug
 **Reported against:** OpenSearch 3.8.0
 
 ## Summary
@@ -145,3 +145,40 @@ The saved unit test report confirms the baseline defect: after transport round t
 Constructor Javadoc explains the metadata ownership, the reason for resetting the inner boost, and why adding `super(in)` before the KNN reader would consume the header twice. The rendering Javadoc now describes the corrected ownership after transport. The existing single-cycle test helper now asserts that metadata stays on the wrapper and that the inner builder has default metadata; the two-cycle regression test continues to check the effective query.
 
 Validation: all 17 tests in `NeuralKNNQueryBuilderTests` passed with JDK 25 and the cached OpenSearch 3.11 snapshot dependencies, including the two-cycle regression and the existing radial-search serialization cases. The run used capped heaps and one Gradle worker, with native compilation excluded and no OpenSearch node started. `git diff --check` also passed. Reproduction of the original issue's exact HTTP request remains unverified.
+
+## Search-response regression coverage — 2026-12-07
+
+### Existing integration tests to reuse
+
+The project already has REST integration tests that provide the required fixtures and assertions:
+
+| Existing test | Relevant coverage |
+| --- | --- |
+| `NeuralQueryIT.testQueryWithBoostAndImageQueryAndRadialQuery` | Deploys a model, indexes a vector, runs neural radial queries, and checks boosted hit scores. |
+| `HybridQueryFusedModeMatchedQueriesIT.testFusedHybrid_topOnly_includeNamedQueriesScore_matchesClassic` | Passes `include_named_queries_score=true` as a URL parameter and checks the returned name-to-score object. |
+| `HybridQueryFusedModeKnnTailIT.testFusedKnnTail_whenAnnLegIsNamed_thenTheMaterializedSubstituteKeepsTheName` | Checks that a KNN query's name reaches each applicable hit's `matched_queries`. |
+| `NeuralSparseQueryIT.testBasicQueryUsingQueryText` | Runs sparse inference and checks that boost affects the expected hit score. |
+
+`BaseNeuralSearchIT.search` already accepts additional REST request parameters. Its model, index, inference, and document helpers can also be reused. `integTest` starts an OpenSearch test cluster with the required plugins; Docker is not required for this task. The CI workflow runs the integration suite on both single-node and three-node clusters.
+
+### One integration test added
+
+Added `NeuralQueryIT.testBooleanNeuralQuery_whenNamedAndBoosted_thenPreservesNameAndScore` in `src/test/java/org/opensearch/neuralsearch/query/NeuralQueryIT.java`.
+
+The test deploys the existing small dense model once and indexes the vector it produces for the test query text. Searching for that same text gives an unboosted L2 similarity score of `1.0`, providing a direct scoring expectation. The request follows the reported shape: an unnamed `bool.must` containing a `neural` query with `_name: "neural"`, `min_score: 0.83`, and `include_named_queries_score=true` supplied as a URL parameter.
+
+Within this single test method, the query runs with boost `1.0` and then `2.0`. Each response must return the indexed document, report exactly the name `"neural"`, and return the expected score (`1.0` or `2.0`) in both `_score` and `matched_queries["neural"]`. These assertions detect missing names, lost boosts, and boosts applied twice. The test exercises the normal REST search pipeline without forcing extra serialization cycles. It adds dense search-response coverage; no additional sparse or KNN integration tests were added in this change.
+
+### Execution and interpretation
+
+The new integration test has not been run as part of this change. The user separately reported that `NeuralQueryBuilderRewriteTests.testRewrite_whenQueryNameAndBoostSet_v3_0_0_thenPreserveQueryNameAndBoost` passes; that unit test covers the public rewrite contract without deserialization.
+
+Run the new integration test on a machine capable of hosting the test cluster, or through CI:
+
+```bash
+./gradlew integTest \
+  --tests 'org.opensearch.neuralsearch.query.NeuralQueryIT.testBooleanNeuralQuery_whenNamedAndBoosted_thenPreservesNameAndScore' \
+  --no-daemon --max-workers=1
+```
+
+To establish that the constructor change resolves the reported search failure, run the same integration test with the original constructor and with the fixed constructor, keeping other code and test settings identical. A failure before the fix and success afterward would connect the confirmed transport defect to the user-visible response. If both versions pass, this request has not reproduced the constructor defect, and its relationship to the original issue remains unverified. The existing two-cycle unit test remains the direct regression test for that transport defect.
