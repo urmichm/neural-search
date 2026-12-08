@@ -210,6 +210,68 @@ public class NeuralQueryIT extends BaseNeuralSearchIT {
     }
 
     /**
+     * Regression coverage for #2019: a named neural radial query inside an unnamed bool must retain its name and
+     * apply its boost exactly once in both the hit score and the named-query score.
+     */
+    @SneakyThrows
+    @SuppressWarnings("unchecked")
+    public void testBooleanNeuralQuery_whenNamedAndBoosted_thenPreservesNameAndScore() {
+        String indexName = "test-neural-named-boosted-index";
+        String queryName = "neural";
+        String modelId = prepareModel();
+        float[] queryVector = runInference(modelId, TEST_QUERY_TEXT);
+        prepareKnnIndex(
+            indexName,
+            Collections.singletonList(new KNNFieldConfig(TEST_KNN_VECTOR_FIELD_NAME_1, TEST_DIMENSION, TEST_SPACE_TYPE))
+        );
+        addKnnDoc(
+            indexName,
+            "1",
+            Collections.singletonList(TEST_KNN_VECTOR_FIELD_NAME_1),
+            Collections.singletonList(Floats.asList(queryVector).toArray())
+        );
+
+        // The document stores the query's own vector, so its unboosted L2 similarity score is 1.0.
+        for (float boost : new float[] { 1.0f, 2.0f }) {
+            NeuralQueryBuilder neuralQuery = NeuralQueryBuilder.builder()
+                .fieldName(TEST_KNN_VECTOR_FIELD_NAME_1)
+                .queryText(TEST_QUERY_TEXT)
+                .modelId(modelId)
+                .minScore(0.83f)
+                .build()
+                .queryName(queryName)
+                .boost(boost);
+
+            // Only the neural clause is named; an enclosing bool name would hide the reported failure.
+            Map<String, Object> response = search(
+                indexName,
+                new BoolQueryBuilder().must(neuralQuery),
+                null,
+                1,
+                Map.of("include_named_queries_score", "true"),
+                null
+            );
+            Map<String, Object> hit = getFirstInnerHit(response);
+            assertEquals("1", hit.get("_id"));
+            assertTrue("Expected named-query scores for boost " + boost, hit.get("matched_queries") instanceof Map);
+            Map<String, Object> namedQueryScores = (Map<String, Object>) hit.get("matched_queries");
+            assertEquals(Collections.singleton(queryName), namedQueryScores.keySet());
+            assertEquals(
+                "The neural boost must be applied once to the hit score",
+                boost,
+                objectToFloat(hit.get("_score")),
+                DELTA_FOR_SCORE_ASSERTION
+            );
+            assertEquals(
+                "The neural name must report its boosted query score",
+                boost,
+                objectToFloat(namedQueryScores.get(queryName)),
+                DELTA_FOR_SCORE_ASSERTION
+            );
+        }
+    }
+
+    /**
      * Test basic query with Match Query Builder
      * {
      *     "query": {
