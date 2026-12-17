@@ -47,6 +47,7 @@ import org.opensearch.neuralsearch.util.prune.PruneType;
 import org.opensearch.test.OpenSearchTestCase;
 import org.opensearch.transport.client.Client;
 
+import java.io.IOException;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashMap;
@@ -64,6 +65,7 @@ import static org.mockito.ArgumentMatchers.isA;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
+import static org.opensearch.index.query.AbstractQueryBuilder.DEFAULT_BOOST;
 import static org.opensearch.neuralsearch.constants.MappingConstants.PROPERTIES;
 import static org.opensearch.neuralsearch.constants.MappingConstants.TYPE;
 import static org.opensearch.neuralsearch.query.NeuralSparseQueryTwoPhaseInfo.TwoPhaseStatus.PHASE_ONE;
@@ -74,6 +76,8 @@ public class NeuralQueryBuilderRewriteTests extends OpenSearchTestCase {
     private static final String FIELD_NAME = "testField";
     private static final String CUSTOM_SEMANTIC_INFO_FIELD_NAME = "custom_semantic_info_field";
     private static final String QUERY_TEXT = "Hello world!";
+    private static final String QUERY_NAME = "query-name";
+    private static final float QUERY_BOOST = 1.75f;
     private static final String IMAGE_TEXT = "base641234567890";
     private static final String MODEL_ID = "mfgfgdsfgfdgsde";
     private static final Integer K = 10;
@@ -233,6 +237,28 @@ public class NeuralQueryBuilderRewriteTests extends OpenSearchTestCase {
 
         QueryBuilder queryBuilder = neuralQueryBuilder.doRewrite(null);
         assertEquals(expected, queryBuilder);
+    }
+
+    public void testRewrite_whenQueryNameSet_v3_0_0_thenPreserveQueryNameAndBoost() throws IOException {
+        setUpClusterService(Version.V_3_0_0);
+        NeuralQueryBuilder neuralQueryBuilder = NeuralQueryBuilder.builder()
+            .fieldName(FIELD_NAME)
+            .queryText(QUERY_TEXT)
+            .modelId(MODEL_ID)
+            .k(K)
+            .queryName(QUERY_NAME)
+            .boost(QUERY_BOOST)
+            .vectorSupplier(TEST_VECTOR_SUPPLIER)
+            .build();
+
+        QueryBuilder rewritten = neuralQueryBuilder.rewrite(null);
+
+        assertTrue(rewritten instanceof NeuralKNNQueryBuilder);
+        assertEquals(QUERY_BOOST, rewritten.boost(), 0.0f);
+        assertEquals(QUERY_NAME, rewritten.queryName());
+        var innerQuery = ((NeuralKNNQueryBuilder) rewritten).getKnnQueryBuilder();
+        assertEquals(DEFAULT_BOOST, innerQuery.boost(), 0.0f);
+        assertNull(innerQuery.queryName());
     }
 
     public void testRewrite_whenFilterSet_v3_0_0_thenKNNQueryBuilderFilterSet() {

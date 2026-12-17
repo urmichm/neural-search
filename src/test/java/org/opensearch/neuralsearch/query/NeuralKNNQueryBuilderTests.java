@@ -41,6 +41,7 @@ import java.util.Optional;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
+import static org.opensearch.index.query.AbstractQueryBuilder.DEFAULT_BOOST;
 
 public class NeuralKNNQueryBuilderTests extends OpenSearchTestCase {
 
@@ -355,8 +356,7 @@ public class NeuralKNNQueryBuilderTests extends OpenSearchTestCase {
         assertFalse(rendered.contains("\"_name\""));
     }
 
-    /** The render before a transport hop equals the render after it, for each optional field the builder sets. */
-    public void testToXContent_whenNamedOrBoosted_thenMatchesTheRenderAfterATransportRoundTrip() throws IOException {
+    public void testToXContent_whenNamedOrBoosted_thenMatchesTheRenderAfterTransportRoundTrips() throws IOException {
         List<NeuralKNNQueryBuilder> variants = List.of(
             NeuralKNNQueryBuilder.builder().fieldName(FIELD_NAME).vector(VECTOR).k(K).build(),
             NeuralKNNQueryBuilder.builder().fieldName(FIELD_NAME).vector(VECTOR).maxDistance(0.5f).build(),
@@ -378,30 +378,33 @@ public class NeuralKNNQueryBuilderTests extends OpenSearchTestCase {
                 .build()
         );
         for (NeuralKNNQueryBuilder variant : variants) {
-            assertRendersAsAfterATransportRoundTrip(variant.queryName("vector"));
-            assertRendersAsAfterATransportRoundTrip(variant.queryName(null).boost(2.0f));
-            assertRendersAsAfterATransportRoundTrip(variant.queryName("vector").boost(2.0f));
+            assertRendersAsAfterTransportRoundTrips(variant.queryName("vector"));
+            assertRendersAsAfterTransportRoundTrips(variant.queryName(null).boost(2.0f));
+            assertRendersAsAfterTransportRoundTrips(variant.queryName("vector").boost(2.0f));
         }
     }
 
-    private void assertRendersAsAfterATransportRoundTrip(NeuralKNNQueryBuilder queryBuilder) throws IOException {
-        BytesStreamOutput out = new BytesStreamOutput();
-        out.setVersion(Version.CURRENT);
-        queryBuilder.writeTo(out);
-        StreamInput in = new NamedWriteableAwareStreamInput(
-            out.bytes().streamInput(),
-            new NamedWriteableRegistry(
-                List.of(new NamedWriteableRegistry.Entry(QueryBuilder.class, TermQueryBuilder.NAME, TermQueryBuilder::new))
-            )
+    private void assertRendersAsAfterTransportRoundTrips(NeuralKNNQueryBuilder queryBuilder) throws IOException {
+        NamedWriteableRegistry registry = new NamedWriteableRegistry(
+            List.of(new NamedWriteableRegistry.Entry(QueryBuilder.class, TermQueryBuilder.NAME, TermQueryBuilder::new))
         );
-        in.setVersion(Version.CURRENT);
-        NeuralKNNQueryBuilder copy = new NeuralKNNQueryBuilder(in);
-
-        // The hop hands this builder's name and boost to the inner knn.
-        assertNull(copy.queryName());
-        assertEquals(queryBuilder.queryName(), copy.getKnnQueryBuilder().queryName());
-        assertEquals(queryBuilder.boost(), copy.getKnnQueryBuilder().boost(), 0.0f);
-        assertEquals(queryBuilder.toString(), renderAsMap(copy), renderAsMap(queryBuilder));
+        Map<String, Object> expectedRender = renderAsMap(queryBuilder);
+        NeuralKNNQueryBuilder copy = queryBuilder;
+        for (int roundTrip = 0; roundTrip < 2; roundTrip++) {
+            try (BytesStreamOutput out = new BytesStreamOutput()) {
+                out.setVersion(Version.CURRENT);
+                copy.writeTo(out);
+                try (StreamInput in = new NamedWriteableAwareStreamInput(out.bytes().streamInput(), registry)) {
+                    in.setVersion(Version.CURRENT);
+                    copy = new NeuralKNNQueryBuilder(in);
+                }
+            }
+            assertEquals(queryBuilder.queryName(), copy.queryName());
+            assertEquals(queryBuilder.boost(), copy.boost(), 0.0f);
+            assertNull(copy.getKnnQueryBuilder().queryName());
+            assertEquals(DEFAULT_BOOST, copy.getKnnQueryBuilder().boost(), 0.0f);
+            assertEquals(expectedRender, renderAsMap(copy));
+        }
     }
 
     private static String render(QueryBuilder queryBuilder) throws IOException {
